@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>nuvzek · 3D Avatar</title>
+    <link rel="stylesheet" href="./assets/index.css" />
+  </head>
+  <body>
+    <main class="studio">
+      <section class="stage" aria-label="Avatar preview">
+        <div id="avatar-container" class="avatar-frame is-circle"></div>
+      </section>
+
+      <section class="panel" aria-label="Avatar controls">
+        <div class="row row-inline">
+          <span class="label">形态</span>
+          <div class="seg" role="group" aria-label="3D 形态">
+            <button type="button" class="seg-btn is-active" data-shape="sphere">球形 3D</button>
+            <button type="button" class="seg-btn" data-shape="wechat-card">微信暗夜卡</button>
+            <button type="button" class="seg-btn" data-shape="wechat-macro">微信微距铺满</button>
+          </div>
+        </div>
+
+        <div class="row row-inline">
+          <span class="label">材质</span>
+          <div class="seg" role="group" aria-label="表面材质">
+            <button type="button" class="seg-btn is-active" data-finish="velvet">丝绒陶瓷</button>
+            <button type="button" class="seg-btn" data-finish="gloss">烤漆高光</button>
+          </div>
+        </div>
+
+        <div class="row">
+          <span class="label">配色</span>
+          <div id="palette-list" class="swatches" role="radiogroup" aria-label="配色方案"></div>
+        </div>
+
+        <div class="row">
+          <label class="label" for="pitch-range">微笑弧度 <output id="pitch-value">22°</output></label>
+          <input id="pitch-range" type="range" min="10" max="36" step="1" value="22" />
+        </div>
+
+        <div class="row row-inline">
+          <div class="checks">
+            <label class="check">
+              <input id="frame-mask" type="checkbox" checked />
+              <span id="frame-mask-label">圆形裁切预览</span>
+            </label>
+            <label class="check">
+              <input id="transparent-bg" type="checkbox" />
+              <span>透明独立图标</span>
+            </label>
+          </div>
+
+          <button type="button" id="export-btn" class="export-btn">导出 2048px PNG</button>
+        </div>
+      </section>
+    </main>
+
+    <script src="./assets/index.js"></script>
+    <script>
+      initAvatarStudio("avatar-container");
+    </script>
+  </body>
+</html>
