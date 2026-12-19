@@ -240,7 +240,7 @@ function prepareScene(options) {
   const eqLat = zLimb * sinP + eqLift;
   const btnZ = Math.sqrt(Math.max(0, 1 - eqLat * eqLat));
   const pxStep = 2 / size;
-  const aa = pxStep * (ss > 1 ? 0.45 : 0.72);
+  const aa = pxStep * (ss > 1 ? 0.62 : 0.78);
 
   return {
     shape,
@@ -615,12 +615,6 @@ function shadePoint(u, v, s) {
   return shadeSpherePoint(u, v, s);
 }
 
-// Deterministic sub-LSB dither eliminates subtle 8-bit banding on wide velvet ceramic gradients.
-function ditherByte(v, px, py) {
-  const n = (((px * 73856093) ^ (py * 19349663)) & 255) / 255 - 0.5;
-  return Math.round(clamp(v * 255 + n * 0.75, 0, 255));
-}
-
 function renderPokeball(canvas, rawOptions = {}) {
   const opts = Object.assign({}, DEFAULT_OPTIONS, rawOptions);
   const size = opts.size;
@@ -643,14 +637,17 @@ function renderPokeball(canvas, rawOptions = {}) {
         const u = (px + 0.5) * invSize - 1;
         const col = shadePoint(u, v, scene);
         const idx = rowOffset + px * 4;
-        data[idx] = ditherByte(col[0], px, py);
-        data[idx + 1] = ditherByte(col[1], px, py);
-        data[idx + 2] = ditherByte(col[2], px, py);
+        data[idx] = Math.round(clamp(col[0], 0, 1) * 255);
+        data[idx + 1] = Math.round(clamp(col[1], 0, 1) * 255);
+        data[idx + 2] = Math.round(clamp(col[2], 0, 1) * 255);
         data[idx + 3] = Math.round(clamp(col[3], 0, 1) * 255);
       }
     }
   } else {
-    const subStep = 1 / ss;
+    // Spread subpixels slightly across [-0.34, +0.34] for smoother perceptual anti-aliasing without box jaggies.
+    const spread = ss === 2 ? 0.68 : 1.0;
+    const subStep = spread / ss;
+    const startOff = 0.5 - spread * 0.5 + subStep * 0.5;
     const invSamples = 1 / (ss * ss);
     for (let py = 0; py < size; py++) {
       for (let px = 0; px < size; px++) {
@@ -660,9 +657,9 @@ function renderPokeball(canvas, rawOptions = {}) {
         let sa = 0;
 
         for (let sy = 0; sy < ss; sy++) {
-          const v = 1 - (py + (sy + 0.5) * subStep) * invSize;
+          const v = 1 - (py + startOff + sy * subStep) * invSize;
           for (let sx = 0; sx < ss; sx++) {
-            const u = (px + (sx + 0.5) * subStep) * invSize - 1;
+            const u = (px + startOff + sx * subStep) * invSize - 1;
             const col = shadePoint(u, v, scene);
             sr += col[0] * col[3];
             sg += col[1] * col[3];
@@ -674,9 +671,9 @@ function renderPokeball(canvas, rawOptions = {}) {
         const idx = (py * size + px) * 4;
         const alpha = sa * invSamples;
         if (alpha > 0.0001) {
-          data[idx] = ditherByte(sr / sa, px, py);
-          data[idx + 1] = ditherByte(sg / sa, px, py);
-          data[idx + 2] = ditherByte(sb / sa, px, py);
+          data[idx] = Math.round(clamp(sr / sa, 0, 1) * 255);
+          data[idx + 1] = Math.round(clamp(sg / sa, 0, 1) * 255);
+          data[idx + 2] = Math.round(clamp(sb / sa, 0, 1) * 255);
         }
         data[idx + 3] = Math.round(clamp(alpha, 0, 1) * 255);
       }
@@ -684,6 +681,92 @@ function renderPokeball(canvas, rawOptions = {}) {
   }
 
   ctx.putImageData(img, 0, 0);
+}
+
+// 4x internal render + separable 6-tap Gaussian downsample eliminates resampling jaggies at 460px GitHub size.
+function renderPokeballFiltered(canvas, rawOptions = {}) {
+  const opts = Object.assign({}, DEFAULT_OPTIONS, rawOptions);
+  const size = opts.size;
+  if (size > 600) {
+    renderPokeball(canvas, Object.assign({}, opts, { supersample: 2 }));
+    return;
+  }
+
+  const scale = 4;
+  const hi = size * scale;
+  const hiCanvas = document.createElement("canvas");
+  renderPokeball(hiCanvas, Object.assign({}, opts, { size: hi, supersample: 1 }));
+  const src = hiCanvas.getContext("2d").getImageData(0, 0, hi, hi).data;
+
+  const kOffs = [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5];
+  const kW = kOffs.map((o) => Math.exp(-0.5 * Math.pow(o / 1.45, 2)));
+  const kSum = kW.reduce((a, b) => a + b, 0);
+  const normW = kW.map((w) => w / kSum);
+
+  // Horizontal downsample pass: hi x hi -> size x hi (premultiplied RGBA floats).
+  const tmp = new Float32Array(size * hi * 4);
+  for (let y = 0; y < hi; y++) {
+    const srcRow = y * hi * 4;
+    const dstRow = y * size * 4;
+    for (let x = 0; x < size; x++) {
+      const cx = x * scale + 2;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let k = 0; k < 6; k++) {
+        const hx = clamp(Math.floor(cx + kOffs[k]), 0, hi - 1);
+        const si = srcRow + hx * 4;
+        const w = normW[k];
+        const alpha = src[si + 3] / 255;
+        r += src[si] * alpha * w;
+        g += src[si + 1] * alpha * w;
+        b += src[si + 2] * alpha * w;
+        a += alpha * w;
+      }
+      const di = dstRow + x * 4;
+      tmp[di] = r;
+      tmp[di + 1] = g;
+      tmp[di + 2] = b;
+      tmp[di + 3] = a;
+    }
+  }
+
+  // Vertical downsample pass: size x hi -> size x size.
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  const out = ctx.createImageData(size, size);
+  const dst = out.data;
+
+  for (let y = 0; y < size; y++) {
+    const cy = y * scale + 2;
+    const dstRow = y * size * 4;
+    for (let x = 0; x < size; x++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let k = 0; k < 6; k++) {
+        const hy = clamp(Math.floor(cy + kOffs[k]), 0, hi - 1);
+        const ti = (hy * size + x) * 4;
+        const w = normW[k];
+        r += tmp[ti] * w;
+        g += tmp[ti + 1] * w;
+        b += tmp[ti + 2] * w;
+        a += tmp[ti + 3] * w;
+      }
+      const di = dstRow + x * 4;
+      if (a > 0.0001) {
+        dst[di] = Math.round(clamp(r / a, 0, 255));
+        dst[di + 1] = Math.round(clamp(g / a, 0, 255));
+        dst[di + 2] = Math.round(clamp(b / a, 0, 255));
+      }
+      dst[di + 3] = Math.round(clamp(a * 255, 0, 255));
+    }
+  }
+
+  ctx.putImageData(out, 0, 0);
 }
 
 function draw(domId, options = {}) {
@@ -710,6 +793,7 @@ function initAvatarStudio(domId) {
   const exportBtn = document.getElementById("export-btn");
   const shapeButtons = Array.from(document.querySelectorAll("[data-shape]"));
   const finishButtons = Array.from(document.querySelectorAll("[data-finish]"));
+  const sizeButtons = Array.from(document.querySelectorAll("[data-size]"));
 
   const state = {
     shape: DEFAULT_OPTIONS.shape,
@@ -717,6 +801,7 @@ function initAvatarStudio(domId) {
     palette: DEFAULT_OPTIONS.palette,
     pitchDeg: DEFAULT_OPTIONS.pitchDeg,
     transparent: DEFAULT_OPTIONS.transparent,
+    exportSize: 2048,
     maskPreview: true,
   };
 
@@ -800,6 +885,13 @@ function initAvatarStudio(domId) {
     });
   });
 
+  sizeButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.exportSize = Number(btn.dataset.size);
+      sizeButtons.forEach((b) => b.classList.toggle("is-active", b === btn));
+    });
+  });
+
   pitchRange.addEventListener("input", () => {
     state.pitchDeg = Number(pitchRange.value);
     pitchValue.textContent = `${state.pitchDeg}°`;
@@ -821,28 +913,28 @@ function initAvatarStudio(domId) {
   });
 
   exportBtn.addEventListener("click", () => {
+    const outSize = state.exportSize;
     exportBtn.disabled = true;
-    exportBtn.textContent = "渲染 2048px...";
+    exportBtn.textContent = `渲染 ${outSize}px...`;
     setTimeout(() => {
       try {
         const outCanvas = document.createElement("canvas");
-        renderPokeball(outCanvas, {
+        renderPokeballFiltered(outCanvas, {
           shape: state.shape,
           finish: state.finish,
           palette: state.palette,
           pitchDeg: state.pitchDeg,
           transparent: state.transparent,
-          size: 2048,
-          supersample: 2,
+          size: outSize,
         });
         const suffix = state.transparent ? "-icon" : "";
         const link = document.createElement("a");
-        link.download = `nuvzek-${state.shape}-${state.finish}-${state.palette}${suffix}.png`;
+        link.download = `nuvzek-${state.shape}-${state.finish}-${state.palette}-${outSize}px${suffix}.png`;
         link.href = outCanvas.toDataURL("image/png");
         link.click();
       } finally {
         exportBtn.disabled = false;
-        exportBtn.textContent = "导出 2048px PNG";
+        exportBtn.textContent = "导出 PNG";
       }
     }, 20);
   });
@@ -854,5 +946,6 @@ if (typeof window !== "undefined") {
   window.NUVZEK_PALETTES = PALETTES;
   window.draw = draw;
   window.renderPokeball = renderPokeball;
+  window.renderPokeballFiltered = renderPokeballFiltered;
   window.initAvatarStudio = initAvatarStudio;
 }

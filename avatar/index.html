@@ -42,6 +42,14 @@
         </div>
 
         <div class="row row-inline">
+          <div class="seg" role="group" aria-label="导出尺寸">
+            <button type="button" class="seg-btn is-active" data-size="2048">2048px 高清</button>
+            <button type="button" class="seg-btn" data-size="460">460px GitHub 原寸</button>
+          </div>
+          <button type="button" id="export-btn" class="export-btn">导出 PNG</button>
+        </div>
+
+        <div class="row row-inline">
           <div class="checks">
             <label class="check">
               <input id="frame-mask" type="checkbox" checked />
@@ -52,8 +60,6 @@
               <span>透明独立图标</span>
             </label>
           </div>
-
-          <button type="button" id="export-btn" class="export-btn">导出 2048px PNG</button>
         </div>
       </section>
     </main>
